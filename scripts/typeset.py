@@ -6,12 +6,13 @@ carries its own lettering and looks the same in every browser.
 from pathlib import Path
 import json
 
+NBSP = ' '
 PREFIX = {'display': 'd', 'title': 't', 'text': 'x', 'light': 'l', 'mono': 'm', 'monomed': 'n'}
 
 
 class Typesetter:
     def __init__(self, path=Path(__file__).with_name('glyphs.json')):
-        self.faces = json.loads(Path(path).read_text())
+        self.faces = json.loads(Path(path).read_text(encoding='utf-8'))
         self.used = {}
 
     def _advances(self, value, face, track):
@@ -20,6 +21,7 @@ class Typesetter:
         glyphs, kern, upm = data['glyphs'], data['kern'], data['upm']
         pen, positions, previous = 0, [], ''
         for char in value:
+            char = ' ' if char == NBSP else char
             if char not in glyphs:
                 raise KeyError(f'{char!r} is not baked for {face!r}; add it to CHARS in scripts/bake_glyphs.py')
             pen += kern.get(previous + char, 0)
@@ -41,7 +43,7 @@ class Typesetter:
             x -= total * scale / 2
         uses = []
         for char, pen in zip(value, positions):
-            if char == ' ':
+            if char in (' ', NBSP):
                 continue
             ref = f'{PREFIX[face]}{ord(char):x}'
             self.used[ref] = self.faces[face]['glyphs'][char][1]
@@ -52,7 +54,7 @@ class Typesetter:
         """Greedy word wrap to a measure; `balance` evens out the line lengths."""
         def greedy(measure):
             lines, current = [], ''
-            for word in value.split():
+            for word in filter(None, value.split(' ')):  # a no-break space holds words together
                 candidate = f'{current} {word}'.strip()
                 if current and self.width(candidate, face, size, track) > measure:
                     lines.append(current)

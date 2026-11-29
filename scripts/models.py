@@ -7,7 +7,8 @@ cylinders and projects it to SVG. Standard library only.
 
 Motion that survives the projection exactly is kept as CSS animation: bars
 sink into the plate they stand on (a clipped vertical slide), the railcar
-slides along its track, the speech bubble bobs.
+slides along its track, the speech bubble bobs, the pitch flies into the
+zone, the luchador hops, and the skyline rises block by block.
 """
 import math
 
@@ -23,6 +24,7 @@ STYLES = {
     'thin': ' stroke-width=".8" stroke-opacity=".55"',
     'dash': ' stroke-dasharray="{dash:.1f} {gap:.1f}" stroke-linecap="butt"',
     'accent': f' stroke="{ACCENT}" stroke-width="1.6"',
+    'trail': f' stroke="{ACCENT}" stroke-width="1.1" stroke-dasharray="3 5" stroke-opacity=".8"',
 }
 
 
@@ -168,6 +170,48 @@ def cylinder(r_top, r_bottom, h, segments, xf=lambda p: p, crease=40,
     if caps[0]:
         faces.append(bottom[::-1])
     return Solid(faces, crease=crease, soft=soft)
+
+
+def _outward(faces):
+    """Wind every face of a convex solid counter-clockwise seen from outside."""
+    points = [p for face in faces for p in face]
+    centre = [sum(p[i] for p in points) / len(points) for i in range(3)]
+    out = []
+    for face in faces:
+        mid = [sum(p[i] for p in face) / len(face) for i in range(3)]
+        n = _normal(face)
+        out.append(face if sum(n[i] * (mid[i] - centre[i]) for i in range(3)) > 0 else face[::-1])
+    return out
+
+
+def prism(polygon, h, xf=lambda p: p):
+    """A convex polygon in the ground plane, given as (x, z), raised to height h."""
+    top = [xf((x, h / 2, z)) for x, z in polygon]
+    bottom = [xf((x, -h / 2, z)) for x, z in polygon]
+    count = len(polygon)
+    sides = [[bottom[i], bottom[(i + 1) % count], top[(i + 1) % count], top[i]] for i in range(count)]
+    return Solid(_outward([top, bottom, *sides]))
+
+
+def sphere(radius, xf=lambda p: p, rings=7, segments=12):
+    """A low-poly ball that draws as its outline."""
+    faces = []
+    for i in range(rings):
+        a0, a1 = math.pi * i / rings - math.pi / 2, math.pi * (i + 1) / rings - math.pi / 2
+        for j in range(segments):
+            b0, b1 = 2 * math.pi * j / segments, 2 * math.pi * (j + 1) / segments
+            quad = [(math.cos(a) * math.cos(b) * radius, math.sin(a) * radius, math.cos(a) * math.sin(b) * radius)
+                    for a, b in ((a0, b0), (a0, b1), (a1, b1), (a1, b0))]
+            unique = []
+            for p in quad:  # the poles collapse a quad to a triangle
+                if all(max(abs(p[k] - q[k]) for k in range(3)) > 1e-9 for q in unique):
+                    unique.append(p)
+            n = _normal(unique)
+            mid = [sum(p[k] for p in unique) for k in range(3)]
+            if sum(n[k] * mid[k] for k in range(3)) < 0:
+                unique = unique[::-1]
+            faces.append([xf(p) for p in unique])
+    return Solid(faces, crease=60)
 
 
 def octahedron(radius, xf=lambda p: p):
@@ -490,67 +534,6 @@ def journal():
             'center': (0, 0.6, 0), 'view': 1.55, 'yaw': yaw, 'css': css}
 
 
-# ── Fig. — a dense symmetric matrix collapsing to tridiagonal form ────
-
-MATRIX_N = 9
-MATRIX_PERIOD = 9.5
-
-
-def matrix_start(distance):
-    """Seconds into the loop at which entries this far from the diagonal vanish."""
-    return 1.4 + (MATRIX_N - 1 - distance) / (MATRIX_N - 3) * 2.2
-
-
-def matrix_keyframes(name, distance, hidden, shown):
-    """One loop: dense, entries vanish from the corners inwards, hold T, restore A."""
-    start = matrix_start(distance) / MATRIX_PERIOD * 100
-    gone = (matrix_start(distance) + 0.8) / MATRIX_PERIOD * 100
-    back = 7.8 / MATRIX_PERIOD * 100
-    full = 9.0 / MATRIX_PERIOD * 100
-    return (f'@keyframes {name}{distance}{{0%,{start:.1f}%{{{shown}}}{gone:.1f}%,{back:.1f}%{{{hidden}}}'
-            f'{full:.1f}%,100%{{{shown}}}}}')
-
-
-def matrix():
-    n, cell = MATRIX_N, 0.32
-    span = n * cell
-    plate = box(span + 0.3, 0.06, span + 0.3, move(0, 0.03, 0))
-    for k in range(n + 1):
-        p = -span / 2 + k * cell
-        plate.decal([(p, 0.062, -span / 2), (p, 0.062, span / 2)])
-        plate.decal([(-span / 2, 0.062, p), (span / 2, 0.062, p)])
-
-    def entry(i, j):
-        a, b = min(i, j), max(i, j)
-        x = math.sin(a * 127.1 + b * 311.7) * 43758.5453
-        return x - math.floor(x)
-
-    def smooth(x):
-        c = min(max(x, 0.0), 1.0)
-        return c * c * (3 - 2 * c)
-
-    bars = []
-    for i in range(n):
-        for j in range(n):
-            distance = abs(i - j)
-            height = 0.55 + entry(i, j) * 0.6 if distance <= 1 else 0.18 + entry(i, j) * 0.7
-            at = move((j - (n - 1) / 2) * cell, 0.06 + height / 2, (i - (n - 1) / 2) * cell)
-            if distance <= 1:
-                bars.append(box(cell * 0.62, height, cell * 0.62, at))
-            else:  # still pose: mid-collapse, 3.1 s into the loop
-                sink = smooth((3.1 - matrix_start(distance)) / 0.8)
-                bars.append(box(cell * 0.62, height, cell * 0.62, at, kind=Bar, sink=sink, cls=f'sink s{distance}'))
-
-    def css(cam):
-        rules = f'.sink{{animation:{MATRIX_PERIOD}s ease-in-out infinite}}'
-        for distance in range(2, n):
-            rules += f'.s{distance}{{animation-name:sink{distance}}}'
-            rules += matrix_keyframes('sink', distance, 'transform:translateY(var(--h))', 'transform:translateY(0)')
-        return rules
-
-    return {'items': [plate, Sorted(bars)], 'center': (0, 0.4, 0), 'view': 1.7, 'yaw': -0.62, 'css': css}
-
-
 # ── Fig. — a railcar on its track (RailSense) ─────────────────────────
 
 def rail():
@@ -605,7 +588,107 @@ def rail():
             'center': (0, 0.85, 0), 'view': 1.75, 'yaw': yaw, 'css': css, 'reach': reach}
 
 
-MODELS = {'steps': steps, 'journal': journal, 'matrix': matrix, 'rail': rail}
+# ── Fig. — a pitch breaking into the zone (Stuff+ 2240) ───────────────
+
+def pitch():
+    yaw = -0.95
+    ground = box(1.5, 0.05, 3.2, move(0, 0.025, -1.1))
+    for side in (-1, 1):  # batter's boxes either side of the plate
+        x0, x1 = side * 0.3, side * 0.68
+        ground.decal([(x0, 0.052, -0.35), (x1, 0.052, -0.35), (x1, 0.052, 0.45), (x0, 0.052, 0.45)], closed=True)
+    plate = prism([(-0.21, -0.05), (0.21, -0.05), (0.21, 0.12), (0, 0.3), (-0.21, 0.12)], 0.03, move(0, 0.05, 0))
+    mound = cylinder(0.3, 0.46, 0.12, 24, move(0, 0.11, -2.25), crease=30)
+    rubber = box(0.22, 0.03, 0.06, move(0, 0.185, -2.25))
+
+    # The strike zone, over the plate, split into nine.
+    x0, x1, y0, y1, z = -0.21, 0.21, 0.38, 0.86, 0.05
+    zone = [[(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z), (x0, y0, z)]]
+    grid = [[(x, 0.05, z), (x, y0, z)] for x in (x0, x1)]  # guides down to the plate
+    for k in (1, 2):
+        x = x0 + (x1 - x0) * k / 3
+        y = y0 + (y1 - y0) * k / 3
+        grid += [[(x, y0, z), (x, y1, z)], [(x0, y, z), (x1, y, z)]]
+
+    # Release to arrival: a drop and a sideways break, sampled as a curve.
+    release, arrival = (0.08, 0.98, -2.1), (-0.09, 0.5, z)
+
+    def flight(t):
+        x = release[0] + (arrival[0] - release[0]) * t ** 2.2  # the break comes late
+        y = release[1] + (arrival[1] - release[1]) * t ** 1.7
+        return (x, y, release[2] + (arrival[2] - release[2]) * t)
+
+    path = [flight(k / 24) for k in range(25)]
+    marks = []  # earlier pitches, landed in the zone
+    for mx, my in ((0.13, 0.74), (-0.02, 0.64), (0.08, 0.45), (-0.15, 0.79)):
+        marks.append([(mx + math.cos(a / 10 * 2 * math.pi) * 0.025, my + math.sin(a / 10 * 2 * math.pi) * 0.025, z)
+                      for a in range(11)])
+    ball = Group([sphere(0.08, move(*release))], cls='ball')
+
+    def css(cam):
+        ox, oy = cam.screen(release)
+        frames = ''
+        for k in range(11):
+            t = k / 10
+            sx, sy = cam.screen(flight(t))
+            frames += f'{t * 82:.0f}%{{transform:translate({sx - ox:.1f}px,{sy - oy:.1f}px)}}'
+        return ('.ball{animation:ball 3.2s linear infinite}'
+                f'@keyframes ball{{{frames}88%,100%{{transform:translate({sx - ox:.1f}px,{sy - oy:.1f}px);opacity:0}}}}'
+                '.land{animation:land 3.2s linear infinite}'
+                '@keyframes land{0%,80%{opacity:0}84%,96%{opacity:1}100%{opacity:0}}')
+
+    land = Group([Lines([[(arrival[0] + math.cos(a / 12 * 2 * math.pi) * 0.05,
+                           arrival[1] + math.sin(a / 12 * 2 * math.pi) * 0.05, z) for a in range(13)]], 'accent')],
+                 cls='land')
+    return {'items': [ground, mound, rubber, plate, Lines([path], 'trail'), Lines(grid, 'thin'), Lines(zone),
+                      Lines(marks, 'thin'), land, ball],
+            'center': (0, 0.5, -1.1), 'view': 1.8, 'yaw': yaw, 'css': css}
+
+
+# ── Fig. — a blocky luchador bouncing in the ring (Steal a Luchador!) ─
+
+def ring():
+    yaw = -0.62
+    deck, half, post_h = 0.42, 1.2, 1.05
+    apron = box(2.7, deck, 2.7, move(0, deck / 2, 0))
+    apron.decal([(-1.05, deck + 0.002, -1.05), (1.05, deck + 0.002, -1.05), (1.05, deck + 0.002, 1.05),
+                 (-1.05, deck + 0.002, 1.05)], closed=True)
+    corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    posts = [cylinder(0.055, 0.055, post_h, 10, move(x, deck + post_h / 2, z)) for x, z in corners]
+    ropes = []
+    for (ax, az), (bx, bz) in zip(corners, corners[1:] + corners[:1]):
+        ropes.append(Lines([[(ax, deck + h, az), (bx, deck + h, bz)] for h in (0.38, 0.64, 0.9)]))
+
+    # Built like a Roblox avatar: blocks for legs, torso, arms and head.
+    face = turn_y(0.35)
+    at = lambda x, y, z: chain(move(x, y, z), face)
+    legs = [box(0.2, 0.5, 0.22, at(x, deck + 0.25, 0)) for x in (-0.11, 0.11)]
+    torso = box(0.46, 0.5, 0.24, at(0, deck + 0.75, 0))
+    arms = [box(0.17, 0.5, 0.2, chain(turn_z(side * 2.6), move(side * 0.33, deck + 1.13, 0), face))
+            for side in (-1, 1)]
+    head = box(0.3, 0.3, 0.3, at(0, deck + 1.16, 0))
+    # The mask: eyes and a crest on the face, in the accent.
+    s = 0.152
+    on_face = lambda x, y: face((x, deck + 1.16 + y, s))
+    head.decal([on_face(-0.11, 0.03), on_face(-0.03, 0.06), on_face(-0.03, 0.0), on_face(-0.11, 0.03)],
+               'accent', normal=face((0, 0, 1)))
+    head.decal([on_face(0.11, 0.03), on_face(0.03, 0.06), on_face(0.03, 0.0), on_face(0.11, 0.03)],
+               'accent', normal=face((0, 0, 1)))
+    head.decal([on_face(0, 0.15), on_face(0, 0.08)], 'accent', normal=face((0, 0, 1)))
+    head.decal([on_face(-0.06, -0.08), on_face(0.06, -0.08)], normal=face((0, 0, 1)))
+    luchador = Group([Sorted([*legs, torso, *arms, head])], cls='hop')
+    lift = 0.32
+
+    def css(cam):
+        up = lift * math.cos(cam.elevation) * cam.scale
+        return ('.hop{animation:hop 1.5s cubic-bezier(.3,0,.7,1) infinite}'
+                f'@keyframes hop{{0%,100%{{transform:none}}50%{{transform:translateY({-up:.1f}px)}}}}')
+
+    reach = [(x, y + lift, z) for x, y, z in luchador.points()]
+    return {'items': [apron, Sorted([*posts, *ropes, luchador])],
+            'center': (0, 0.9, 0), 'view': 1.75, 'yaw': yaw, 'css': css, 'reach': reach}
+
+
+MODELS = {'steps': steps, 'journal': journal, 'rail': rail, 'pitch': pitch, 'ring': ring}
 
 
 # ── Fig. — the contribution calendar as a skyline ─────────────────────
@@ -642,7 +725,10 @@ def skyline(days, first_weekday, width, height, cx, cy, tallest=5.5, pad=(10, 44
             continue
         h = 0.35 + tallest * math.log1p(count) / math.log1p(peak)
         block = box(0.78, h, 0.78, move(x, h / 2, z))
-        blocks.append((camera.depth((x, 0, z)), renderer.solid(block)))
+        # Blocks rise week by week, left to right, when the image loads.
+        delay = week / max(weeks - 1, 1) * 1.8
+        blocks.append((camera.depth((x, 0, z)),
+                       f'<g class="rise" style="animation-delay:{delay:.2f}s">{renderer.solid(block)}</g>'))
         if count == peak and peak_top is None:
             peak_top = (camera.screen((x, h, z)), day)
     body = f'<path d="{flat}" fill="{INK}" fill-opacity=".13" stroke="none"/>'
@@ -650,4 +736,7 @@ def skyline(days, first_weekday, width, height, cx, cy, tallest=5.5, pad=(10, 44
     svg = (f'<g fill="none" stroke="{INK}" stroke-width=".9" stroke-linecap="round" '
            f'stroke-linejoin="round">{body}</g>')
     front = (camera.screen((0, 0, 7)), camera.screen((weeks, 0, 7)))
-    return {'svg': svg, 'camera': camera, 'peak': peak_top, 'months': months, 'front': front, 'weeks': weeks}
+    css = ('.rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}'
+           '@keyframes rise{from{opacity:0;transform:translateY(18px)}}')
+    return {'svg': svg, 'camera': camera, 'peak': peak_top, 'months': months, 'front': front, 'weeks': weeks,
+            'css': css}

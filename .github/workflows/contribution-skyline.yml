@@ -23,11 +23,11 @@ jobs:
         run: python3 scripts/contribution_skyline.py Seebaastiaan
       - name: Compose profile image
         run: python3 scripts/compose_readme.py
-      - name: Commit updated image and source data
+      - name: Commit updated images, README and source data
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add assets/contributions.json assets/profile-*.svg assets/row-*.svg
+          git add -A assets README.md
           if ! git diff --cached --quiet; then
             git commit -m 'Update contribution skyline'
             git push
